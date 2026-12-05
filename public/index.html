@@ -97,6 +97,8 @@
   .gbar{position:absolute;height:18px;border-radius:4px;font-size:11px;color:#fff;padding:1px 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;box-sizing:border-box;z-index:1}
   .gbar.late{outline:2px solid var(--bad);outline-offset:-1px}
   .gload{position:absolute;bottom:2px;height:12px;font-size:9px;line-height:12px;text-align:center;color:#333;border-radius:2px}
+  body:not(.nube) .nube-only{display:none!important}
+  body.nube .lnet,body.nube #bNet,body.nube #lNetBtn,body.nube .no-nube{display:none!important}
   .dtabs{display:flex;gap:2px;padding:0 18px;border-bottom:1px solid var(--line);background:#fafbfc}
   .dtabs button{border:0;background:none;padding:10px 14px;cursor:pointer;font-size:13px;color:var(--mut);border-bottom:2px solid transparent;margin-bottom:-1px}
   .dtabs button.on{color:var(--acc);border-bottom-color:var(--acc);font-weight:600}
@@ -190,12 +192,13 @@
 
     <form id="lSetup" class="hidden">
       <h2>Primera vez: crear los 2 administradores</h2>
-      <p class="small">Si los administradores ya fueron creados en otra PC, primero conectá el archivo compartido de la red.</p>
+      <p class="small no-nube">Si los administradores ya fueron creados en otra PC, primero conectá el archivo compartido de la red.</p>
       <div class="grid" style="grid-template-columns:1fr 1fr">
         <label>Administrador 1<input name="n1" required value="Salguero, Juan Pablo"></label><label>Contraseña<input name="p1" type="password" required minlength="4"></label>
         <label style="grid-column:1/-1">Correo<input name="e1" type="email" required value="jpsalguero@esimsrl.com.ar"></label>
         <label>Administrador 2<input name="n2" required value="Terrera, Francisco"></label><label>Contraseña<input name="p2" type="password" required minlength="4"></label>
         <label style="grid-column:1/-1">Correo<input name="e2" type="email" required value="terrerafrancisco@esimsrl.com.ar"></label>
+        <label class="nube-only" style="grid-column:1/-1">Clave de visitas (la que les pasás a quienes solo miran)<input name="cv" type="password" minlength="4"></label>
       </div>
       <button class="btn pri" style="margin-top:10px;width:100%">Crear administradores</button>
     </form>
@@ -217,6 +220,7 @@
     </form>
     <p id="lErr" style="color:var(--bad);min-height:1em"></p>
     <hr style="border:0;border-top:1px solid var(--line)">
+    <div id="lVisBox" class="nube-only" style="margin-bottom:8px"><input id="lClaveVis" type="password" placeholder="Clave de visitas" autocomplete="off" style="width:100%"></div>
     <button type="button" class="btn pri" id="lViewer" style="width:100%;background:#4b5563;border-color:#4b5563;padding:10px;font-size:15px">Visitas</button>
     <p class="small" style="text-align:center;margin:6px 0 0">Ingreso solo para ver los datos</p>
   </div>
@@ -323,6 +327,13 @@
       <h2>Administradores (pueden cargar y modificar)</h2>
       <p class="small">Cualquier otra persona entra como visualizador y solo puede ver.</p>
       <table id="tCfgAdm"></table>
+      <div class="nube-only" style="margin-top:14px">
+        <h2 style="margin-top:6px">Clave de visitas</h2>
+        <p class="small">Es la clave común que necesitan quienes entran con el botón “Visitas”. Si la cambiás, las visitas conectadas tienen que volver a entrar.</p>
+        <div class="filters"><label>Nueva clave<input type="password" id="cvA" autocomplete="new-password"></label>
+          <label>Repetir<input type="password" id="cvB" autocomplete="new-password"></label>
+          <label>&nbsp;<button class="btn" id="bClaveVis">Cambiar clave de visitas</button></label></div>
+      </div>
     </div>
     <div class="card">
       <h2>Obras (Planilla de Obras)</h2>
@@ -1210,11 +1221,177 @@ async function pwAdm(id){
 }
 const _renderCfg=renderCfg;renderCfg=function(){_renderCfg();renderAdmins();};
 
+/* =====================================================================
+   MODO NUBE: cuando la página se abre desde internet (https), los datos,
+   los administradores y la clave de visitas viven en el servidor (/api).
+   Abierta como archivo local sigue funcionando como antes.
+   ===================================================================== */
+const NUBE=/^https?:$/.test(location.protocol);
+let token=null,rev=0,nubeAdmins=[],guardando=false,otraVez=false,sucio=false,ultimaSync='';
+async function api(ruta,opts={}){
+  const r=await fetch('/api/'+ruta,{method:opts.method||'GET',cache:'no-store',
+    headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},
+    body:opts.body?JSON.stringify(opts.body):undefined});
+  let j={};try{j=await r.json();}catch(e){}
+  if(r.status===401&&token&&ruta!=='login'){forzarSalida(j.error||'La sesión venció. Volvé a ingresar.');throw new Error(j.error||'sesión vencida');}
+  if(!r.ok&&r.status!==409){const e=new Error(j.error||('Error '+r.status));e.status=r.status;throw e;}
+  j._status=r.status;return j;
+}
+function datosParaEnviar(){const d={...db};delete d.usuarios;delete d.obras;delete d.obrasFecha;return d;}
+async function cargarEstado(){
+  try{const e=await api('estado');nubeAdmins=e.admins||[];}catch(x){$('#lErr').textContent='No se pudo conectar con el servidor: '+x.message;}
+  renderLogin();
+}
+async function cargarDatos(forzar){
+  if(!token||(sucio&&!forzar)||guardando)return;
+  try{
+    const r=await api('data'+(forzar?'':'?rev='+rev));
+    if(!r.igual){rev=r.rev;if(r.data&&r.data.maquinas){db={...r.data};}
+      try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}render();}
+    ultimaSync=new Date().toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});estadoRed();
+  }catch(x){if(token)estadoRed('sin conexión con el servidor','#ff8a80');}
+}
+async function enviarDatos(){
+  if(guardando){otraVez=true;return;}
+  guardando=true;otraVez=false;
+  try{
+    const r=await api('data',{method:'PUT',body:{rev,data:datosParaEnviar()}});
+    if(r._status===409){
+      rev=r.rev;if(r.data)db={...r.data};sucio=false;render();
+      alert('Otra persona guardó cambios recién. Se recargaron los datos: repetí tu último cambio.');
+    }else{rev=r.rev;sucio=false;ultimaSync=new Date().toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});}
+    estadoRed();
+  }catch(x){if(token){estadoRed('NO SE PUDO GUARDAR – se reintenta','#ff8a80');setTimeout(()=>{if(sucio)enviarDatos();},15000);}}
+  guardando=false;
+  if(otraVez)enviarDatos();
+}
+function forzarSalida(msg){token=null;ssSet('ct_tok',null);if(usuario){$('#bSalir').onclick();alert(msg);}}
+function entrarNube(t,u){
+  token=t;ssSet('ct_tok',t);
+  entrar({id:u.id,nombre:u.nombre,rol:u.rol==='admin'?'admin':'viewer',email:u.email});
+  cargarDatos(true);
+}
+if(NUBE){
+  document.body.classList.add('nube');
+  ['n1','p1','n2','p2','e1','e2'].forEach(n=>$('#lSetup')[n].required=true);
+  $('#lSetup').cv.required=true;
+  save=function(){
+    if(readOnly){alert('Solo los administradores pueden modificar datos.');cargarDatos(true);return;}
+    try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}
+    sucio=true;render();estadoRed('guardando…','#f0b36b');enviarDatos();
+  };
+  estadoRed=function(msg,color){
+    $('#netState').innerHTML=token?`<span style="color:${color||'#7fd49b'}">●</span> ☁ Datos en la nube · ${msg||(ultimaSync?'sincronizado '+ultimaSync:'conectando…')}`:'';
+    document.body.classList.toggle('ro',readOnly);
+    $('#userBadge').innerHTML=usuario?`👤 ${esc(usuario.nombre)} · <b>${usuario.rol==='admin'?'Administrador':'Solo ver'}</b>`:'';
+  };
+  usarObras=function(obras,fuente){
+    obrasCat=obras;obrasFuente=fuente;obrasHora=new Date().toLocaleString('es-AR');
+    try{localStorage.setItem(KEY+'_obras',JSON.stringify({obras,fuente,hora:obrasHora}));}catch(e){}
+    render();
+  };
+  renderLogin=function(){
+    const hay=nubeAdmins.length>0;
+    $('#lSetup').classList.toggle('hidden',hay);
+    $('#lForm').classList.toggle('hidden',!hay||!!pendiente);
+    $('#lVisBox').classList.toggle('hidden',!hay);
+    const s=$('#lForm').u,v=s.value;
+    s.innerHTML=nubeAdmins.map(u=>`<option value="${u.id}">${esc(u.nombre)}</option>`).join('');if(v)s.value=v;
+  };
+  const errLogin=x=>{$('#lErr').style.color='';$('#lErr').textContent=x.message;};
+  $('#lSetup').onsubmit=async e=>{
+    e.preventDefault();const f=e.target;$('#lErr').textContent='';
+    try{const r=await api('setup',{method:'POST',body:{claveVisitas:f.cv.value,
+        admins:[{nombre:f.n1.value,email:f.e1.value,pw:f.p1.value},{nombre:f.n2.value,email:f.e2.value,pw:f.p2.value}]}});
+      f.reset();await cargarEstado();entrarNube(r.token,r.usuario);
+      sucio=true;enviarDatos(); // guarda la configuración inicial (máquinas, etc.)
+    }catch(x){errLogin(x);cargarEstado();}
+  };
+  $('#lForm').onsubmit=async e=>{
+    e.preventDefault();const f=e.target;$('#lErr').textContent='';
+    try{const r=await api('login',{method:'POST',body:{tipo:'admin',id:f.u.value,pw:f.p.value}});f.p.value='';
+      if(r.usuario.mustChange){token=r.token;pendiente=r.usuario;$('#lForm').classList.add('hidden');$('#lChange').classList.remove('hidden');}
+      else entrarNube(r.token,r.usuario);
+    }catch(x){errLogin(x);}
+  };
+  $('#lChange').onsubmit=async e=>{
+    e.preventDefault();const f=e.target;
+    if(f.a.value!==f.b.value){$('#lErr').textContent='Las contraseñas no coinciden.';return;}
+    try{const r=await api('password',{method:'POST',body:{nuevo:f.a.value}});f.reset();
+      const u=pendiente;pendiente=null;$('#lChange').classList.add('hidden');await cargarEstado();
+      entrarNube(r.token,{...u,rol:'admin'});
+    }catch(x){errLogin(x);}
+  };
+  $('#lViewer').onclick=async()=>{
+    const c=$('#lClaveVis').value;if(!c){$('#lErr').textContent='Escribí la clave de visitas.';$('#lClaveVis').focus();return;}
+    try{const r=await api('login',{method:'POST',body:{tipo:'visita',clave:c}});$('#lClaveVis').value='';entrarNube(r.token,r.usuario);}
+    catch(x){errLogin(x);}
+  };
+  $('#lClaveVis').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('#lViewer').click();}});
+  $('#lOlvide').onclick=()=>{
+    const u=nubeAdmins.find(x=>x.id===$('#lForm').u.value);if(!u)return;
+    const otro=nubeAdmins.find(x=>x.id!==u.id);
+    if(!otro||!mailDe(otro)){alert('No hay otro administrador con correo cargado.');return;}
+    abrirCorreo(mailDe(otro),'ESIM Mecanizado – Recuperar contraseña',
+`Hola ${otro.nombre}:\n\n${u.nombre} olvidó su contraseña de ESIM Mecanizado.\n\nPor favor ingresá, andá a Configuración → Administradores y tocá "Enviar contraseña temporal" en la fila de ${u.nombre}. Le va a llegar por correo a ${mailDe(u)||'su casilla'}.\n\nGracias.`);
+    $('#lErr').style.color='var(--ok)';
+    $('#lErr').textContent=`Se abrió un correo para pedirle a ${otro.nombre} que te envíe una contraseña temporal. Revisá que se haya enviado.`;
+  };
+  const salirLocal=$('#bSalir').onclick;
+  $('#bSalir').onclick=()=>{token=null;rev=0;sucio=false;ssSet('ct_tok',null);salirLocal();cargarEstado();};
+  renderAdmins=function(){
+    $('#tCfgAdm').innerHTML=`<thead><tr><th>Administrador</th><th>Correo</th><th>Nueva contraseña</th><th>Repetir</th><th></th><th></th></tr></thead><tbody>`+
+     nubeAdmins.map(u=>`<tr><td><input value="${esc(u.nombre)}" onchange="renAdm('${u.id}',this.value)"></td>
+     <td><input type="email" value="${esc(mailDe(u))}" style="min-width:220px" onchange="mailAdm('${u.id}',this.value)"></td>
+     <td><input type="password" id="pa_${u.id}" autocomplete="new-password"></td><td><input type="password" id="pb_${u.id}" autocomplete="new-password"></td>
+     <td class="row-actions"><button onclick="pwAdm('${u.id}')">Cambiar contraseña</button></td>
+     <td class="row-actions"><button onclick="enviarTemporal('${u.id}')">Enviar contraseña temporal</button>${u.mustChange?'<br><span class="small">(temporal pendiente)</span>':''}</td></tr>`).join('')+'</tbody>';
+  };
+  const adm=async(body)=>{try{const r=await api('admin',{method:'POST',body});nubeAdmins=r.admins;
+    const yo=nubeAdmins.find(x=>usuario&&x.id===usuario.id);if(yo){usuario.nombre=yo.nombre;estadoRed();}renderAdmins();renderLogin();}catch(x){alert(x.message);}};
+  mailAdm=(id,v)=>adm({id,email:v.trim()});
+  renAdm=(id,v)=>{if(v.trim())adm({id,nombre:v.trim()});};
+  pwAdm=async id=>{
+    const a=$('#pa_'+id).value,b=$('#pb_'+id).value;
+    if(a.length<4){alert('La contraseña debe tener al menos 4 caracteres.');return;}
+    if(a!==b){alert('Las contraseñas no coinciden.');return;}
+    try{const r=await api('password',{method:'POST',body:{id,nuevo:a}});if(r.token){token=r.token;ssSet('ct_tok',r.token);}
+      await cargarEstado();renderAdmins();alert('Contraseña cambiada.');}catch(x){alert(x.message);}
+  };
+  enviarTemporal=async id=>{
+    const u=nubeAdmins.find(x=>x.id===id),to=mailDe(u);
+    if(!to){alert('Cargá primero el correo de '+u.nombre+'.');return;}
+    if(!confirm(`Se va a generar una contraseña temporal para ${u.nombre} y se abrirá un correo para enviarla a ${to}.\nSu contraseña actual deja de funcionar. ¿Continuar?`))return;
+    try{const r=await api('temporal',{method:'POST',body:{id}});
+      if(id===usuario.id){forzarSalida('Tu contraseña cambió: entrá con la temporal.');}
+      abrirCorreo(to,'ESIM Mecanizado – Contraseña temporal',
+`Hola ${u.nombre}:\n\nTu contraseña temporal para ESIM Mecanizado es: ${r.temporal}\n\nAl ingresar con ella te va a pedir que elijas una contraseña nueva.\n\n${usuario?usuario.nombre:''}`);
+      await cargarEstado();renderAdmins();
+    }catch(x){alert(x.message);}
+  };
+  $('#bClaveVis').onclick=async()=>{
+    const a=$('#cvA').value,b=$('#cvB').value;
+    if(a.length<4){alert('La clave de visitas debe tener al menos 4 caracteres.');return;}
+    if(a!==b){alert('Las claves no coinciden.');return;}
+    try{await api('clave-visitas',{method:'POST',body:{clave:a}});$('#cvA').value=$('#cvB').value='';
+      alert('Clave de visitas cambiada. Las visitas que estaban conectadas tienen que volver a entrar con la clave nueva.');}catch(x){alert(x.message);}
+  };
+  setInterval(()=>{if(token&&!document.hidden)cargarDatos(false);},15000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&token)cargarDatos(false);});
+}
+
 $('#bNet').onclick=conectar;
 render();renderLogin();estadoRed();
-(()=>{const s=JSON.parse(ssGet('ct_user')||'null');if(!s)return;
-  if(s.rol==='viewer')entrar(s);else{const u=admins().find(x=>x.id===s.id);if(u)entrar(u);}})();
-reconectar();
+if(NUBE){
+  cargarEstado().then(async()=>{
+    const t=ssGet('ct_tok');if(!t)return;token=t;
+    try{const r=await api('me');entrarNube(t,r.usuario);}catch(x){token=null;ssSet('ct_tok',null);}
+  });
+}else{
+  (()=>{const s=JSON.parse(ssGet('ct_user')||'null');if(!s)return;
+    if(s.rol==='viewer')entrar(s);else{const u=admins().find(x=>x.id===s.id);if(u)entrar(u);}})();
+  reconectar();
+}
 cargarObrasGoogle(false);
 </script>
 </body>

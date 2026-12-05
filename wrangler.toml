@@ -1,0 +1,8 @@
+name = "esim-mecanizado"
+compatibility_date = "2026-12-01"
+pages_build_output_dir = "./public"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "esim-mecanizado-db"
+database_id = "7a5cf522-6c0c-440a-a8ba-8f5121b4b5ae"

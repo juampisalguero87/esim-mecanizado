@@ -115,6 +115,34 @@
   .gres .chip{border-radius:8px;padding:6px 10px;font-size:12px;background:#fdecea;color:#8a1f15;border:1px solid #f5c2bd}
   .gres .chip.ok{background:#e1f3e8;color:#23704a;border-color:#bfe3cc}
   .gres .chip.warn{background:#fdf1dc;color:#7a4d00;border-color:#f3d9a6}
+  .chk{flex-direction:row!important;align-items:center;gap:6px}
+  .lhead{display:none}
+  .lgrp{margin:14px 0 6px}
+  .lgrp h3{margin:0;padding:7px 10px;background:#eef3fa;border-left:4px solid var(--acc);font-size:15px;display:flex;justify-content:space-between;gap:10px}
+  .lgrp h3 small{font-weight:400;color:var(--mut);font-size:12px}
+  table.ltab{width:100%;border-collapse:collapse;font-size:13px}
+  table.ltab th{text-align:left;font-size:11px;text-transform:uppercase;color:var(--mut);border-bottom:1px solid var(--line);padding:5px 6px}
+  table.ltab td{padding:6px;border-bottom:1px solid #eceff3;vertical-align:top}
+  table.ltab td.n,table.ltab th.n{text-align:right;white-space:nowrap}
+  table.ltab tr.lped td{border-top:1px solid #cfd6e0}
+  table.ltab .obs{color:#555;font-style:italic;font-size:12px;margin-top:3px;white-space:pre-wrap}
+  table.lit{width:100%;border-collapse:collapse;font-size:12px;margin:2px 0 4px}
+  table.lit th{font-size:10.5px;text-transform:uppercase;color:var(--mut);text-align:left;padding:3px 5px;border-bottom:1px solid var(--line);background:#fafbfc}
+  table.lit td{padding:3px 5px;border-bottom:1px dotted #dde2e8;white-space:normal;word-break:break-word}
+  table.lit td.n,table.lit th.n{text-align:right;white-space:nowrap}
+  table.lit tr.ok td{color:#6b7785}
+  .ltot{font-size:13px;text-align:right;margin:4px 0 0;color:var(--mut)}
+  @media print{
+    @page{margin:10mm}
+    #v-listado .card{box-shadow:none;border:0;padding:0}
+    .lhead{display:block;margin:0 0 8px;font-size:12px;border-bottom:2px solid #000;padding-bottom:4px}
+    .lhead b{font-size:16px}
+    .lgrp{break-inside:auto}
+    .lgrp.salto{break-before:page}
+    .lgrp h3{background:#eee!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    table.ltab tr,table.lit tr{break-inside:avoid}
+    table.ltab thead{display:table-header-group}
+  }
   @media print{.gwrap{max-height:none;overflow:visible}}
   @media print{header,.tools,.filters,.row-actions,.noprint{display:none!important} body{background:#fff} .card,.mc{break-inside:avoid}}
 </style>
@@ -231,6 +259,7 @@
   <nav>
     <button data-v="tablero" class="on">Tablero por máquina</button>
     <button data-v="pedidos">Pedidos</button>
+    <button data-v="listado">🖨 Listado de tareas</button>
     <button data-v="operarios">Carga por operario</button>
     <button data-v="obras">Obras</button>
     <button data-v="gantt">📊 Gantt</button>
@@ -272,6 +301,24 @@
         <label>Estado<select id="fe"><option value="">Todos</option></select></label>
       </div>
       <div class="tablewrap"><table id="tPedidos"></table></div>
+    </div>
+  </section>
+
+  <!-- LISTADO DE TAREAS (imprimible) -->
+  <section id="v-listado" class="hidden">
+    <div class="card">
+      <div class="filters" style="align-items:flex-end">
+        <label>Agrupar por<select id="lGrupo"><option value="maq">Máquina</option><option value="obra">Obra</option><option value="oper">Operario</option><option value="prio">Prioridad</option></select></label>
+        <label>Máquina<select id="lMaq"><option value="">Todas</option></select></label>
+        <label>Operario<select id="lOper"><option value="">Todos</option></select></label>
+        <label>N° de obra<input id="lObra" placeholder="Todas" style="width:110px"></label>
+        <label>Mostrar<select id="lEst"><option value="act">Pendientes y en proceso</option><option value="all">Todos (incluye terminados)</option></select></label>
+        <label class="chk"><input type="checkbox" id="lItems" checked> Detalle de ítems</label>
+        <label class="chk"><input type="checkbox" id="lHoja"> Cada grupo en hoja nueva</label>
+        <button class="btn pri" onclick="window.print()">🖨 Imprimir listado</button>
+      </div>
+      <div id="lHead" class="lhead"></div>
+      <div id="lista"></div>
     </div>
   </section>
 
@@ -541,7 +588,7 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
 });
 
 /* ---------- render ---------- */
-function render(){renderTablero();renderPedidos();renderOper();renderCfg();fillSelects();renderGantt();renderObras();}
+function render(){renderTablero();renderPedidos();renderOper();renderCfg();fillSelects();renderGantt();renderObras();renderListado();}
 
 /* ---------- Gantt ---------- */
 const DAYW=44,LANE=22;
@@ -798,6 +845,51 @@ function renderPedidos(){
   $('#tPedidos').querySelectorAll('thead th').forEach(th=>th.onclick=()=>{const k=th.dataset.k;if(k==='_')return;sortDir=sortKey===k?-sortDir:1;sortKey=k;renderPedidos();});
 }
 ['#fq','#fm','#fo','#fe'].forEach(s=>$(s).addEventListener('input',renderPedidos));
+
+/* ---------- Listado de tareas (imprimible) ---------- */
+const PRIOS=['Urgente','Alta','Normal','Baja'];
+function renderListado(){
+  const g=$('#lGrupo').value,fm=$('#lMaq').value,fo=$('#lOper').value,fob=$('#lObra').value.trim(),est=$('#lEst').value,conIt=$('#lItems').checked,hoja=$('#lHoja').checked;
+  const ps=db.pedidos.filter(p=>(est==='all'||p.estado!=='Terminado')&&(!fm||p.maq===fm)&&(!fo||p.oper===fo)&&(!fob||String(p.ot).trim()===fob));
+  const opN=p=>(opOf(p.oper)||{}).nombre||'Sin asignar';
+  const clave={maq:p=>p.maq||'',obra:p=>String(p.ot||''),oper:p=>p.oper||'',prio:p=>p.prio||'Normal'}[g];
+  const grupos=new Map();ps.forEach(p=>{const k=clave(p);if(!grupos.has(k))grupos.set(k,[]);grupos.get(k).push(p);});
+  let orden=[...grupos.keys()];
+  if(g==='maq'){const ix=id=>{const i=db.maquinas.findIndex(m=>m.id===id);return i<0?999:i;};orden.sort((a,b)=>ix(a)-ix(b));}
+  else if(g==='prio')orden.sort((a,b)=>prioRank[a]-prioRank[b]);
+  else if(g==='oper')orden.sort((a,b)=>(!a)-(!b)||(opN({oper:a})).localeCompare(opN({oper:b})));
+  else orden.sort((a,b)=>a.localeCompare(b,'es',{numeric:true}));
+  const titulo=k=>g==='maq'?maqName(k):g==='oper'?opN({oper:k}):g==='prio'?'Prioridad '+k:`Obra N° ${k}${obraTitulo(k)?' — '+obraTitulo(k):''}`;
+  const nomG={maq:'máquina',obra:'obra',oper:'operario',prio:'prioridad'}[g];
+  // columnas: se omite la que coincide con el agrupamiento
+  const cols=[['obra','Obra / Pieza'],['maq','Máquina'],['oper','Operario'],['prio','Prioridad'],['fent','Entrega'],['estado','Estado'],['h','Hs est.'],['hp','Hs pend.']].filter(c=>c[0]!==g);
+  const celda=(c,p)=>{switch(c){
+    case 'obra':return `<td><b>${esc(p.ot)}</b> ${esc(p.cliente||'')}<br>${esc(p.pieza||'')}${p.obs?`<div class="obs">${esc(p.obs)}</div>`:''}</td>`;
+    case 'maq':return `<td>${esc(maqName(p.maq))}</td>`;
+    case 'oper':return `<td>${esc(opN(p))}</td>`;
+    case 'prio':return `<td class="pr-${p.prio}">${esc(p.prio)}</td>`;
+    case 'fent':return `<td class="${isLate(p)?'late':''}" style="white-space:nowrap">${fdate(p.fent)||'—'}</td>`;
+    case 'estado':return `<td><span class="tag st-${p.estado}">${esc(p.estado)}</span>${num(p.avance)?` <span class="small">${fmt(p.avance,0)}%</span>`:''}</td>`;
+    case 'h':return `<td class="n">${fmt(hmo(p))}</td>`;
+    case 'hp':return `<td class="n"><b>${fmt(hpend(p))}</b></td>`;}};
+  // si se agrupa por obra, la obra va en el título: igual mostramos pieza y obs
+  const celdaObraAgr=p=>`<td>${esc(p.pieza||'')}${p.obs?`<div class="obs">${esc(p.obs)}</div>`:''}</td>`;
+  const items=p=>{const it=p.items||[];if(!conIt||!it.length)return '';
+    return `<tr><td colspan="${cols.length+(g==='obra'?1:0)}" style="padding:0 6px 6px 22px"><table class="lit"><thead><tr><th>#</th><th>Descripción del ítem</th><th>Plano</th><th>Material</th><th class="n">Cant.</th><th class="n">Hs/u</th><th class="n">Hs total</th><th>Hecho</th></tr></thead><tbody>`+
+      it.map((i,n)=>`<tr class="${i.ok?'ok':''}"><td>${n+1}</td><td>${esc(i.desc)}</td><td>${esc(i.plano||'')}</td><td>${esc(i.mat||'')}</td><td class="n">${fmt(i.cant,2)}</td><td class="n">${num(i.tu)?fmt(i.tu,2):'—'}</td><td class="n">${num(i.tu)?fmt(num(i.cant)*num(i.tu),2):'—'}</td><td>${i.ok?'✔':'☐'}</td></tr>`).join('')+
+      `<tr><td colspan="6" class="n small">Total ítems${num(p.prep)?` (+ ${fmt(p.prep,2)} h de preparación)`:''}</td><td class="n"><b>${fmt(itemsH(it),2)}</b></td><td></td></tr></tbody></table></td></tr>`;};
+  let totH=0,totP=0;
+  const html=orden.map((k,gi)=>{const lst=grupos.get(k).sort(sortQueue);
+    const h=lst.reduce((s,p)=>s+hmo(p),0),hp=lst.reduce((s,p)=>s+hpend(p),0);totH+=h;totP+=hp;
+    const th=(g==='obra'?'<th>Pieza</th>':'')+cols.map(c=>`<th class="${c[0]==='h'||c[0]==='hp'?'n':''}">${c[1]}</th>`).join('');
+    return `<div class="lgrp${hoja&&gi?' salto':''}"><h3><span>${esc(titulo(k))}</span><small>${lst.length} tarea${lst.length===1?'':'s'} · ${fmt(hp)} h pendientes de ${fmt(h)} h</small></h3>
+      <table class="ltab"><thead><tr>${th}</tr></thead><tbody>`+
+      lst.map(p=>`<tr class="lped">${g==='obra'?celdaObraAgr(p):''}${cols.map(c=>celda(c[0],p)).join('')}</tr>${items(p)}`).join('')+`</tbody></table></div>`;}).join('');
+  $('#lista').innerHTML=html?html+`<p class="ltot">Total: <b>${ps.length}</b> tareas · <b>${fmt(totP)} h</b> pendientes de ${fmt(totH)} h estimadas</p>`:'<p class="small">No hay tareas con estos filtros.</p>';
+  const f=[fm&&'Máquina: '+maqName(fm),fo&&'Operario: '+opN({oper:fo}),fob&&'Obra: '+fob,est==='act'?'Pendientes y en proceso':'Todos los estados'].filter(Boolean).join(' · ');
+  $('#lHead').innerHTML=`<b>ESIM Mecanizado — Listado de tareas por ${nomG}</b><br>${esc(f)} · Ordenado por prioridad y fecha de entrega · Impreso el ${new Date().toLocaleString('es-AR')}`;
+}
+['#lGrupo','#lMaq','#lOper','#lObra','#lEst','#lItems','#lHoja'].forEach(s=>$(s).addEventListener('input',renderListado));
 $('#tbFiltro').onchange=renderTablero;
 
 function renderOper(){
@@ -841,6 +933,7 @@ function fillSelects(){
   const keep=(sel,html)=>{const v=sel.value;sel.innerHTML=html;sel.value=v;};
   keep($('#fm'),'<option value="">Todas</option>'+mo);
   keep($('#fo'),'<option value="">Todos</option>'+oo);
+  keep($('#lMaq'),'<option value="">Todas</option>'+mo);keep($('#lOper'),'<option value="">Todos</option>'+oo);
   keep($('#fe'),'<option value="">Todos</option>'+ESTADOS.map(e=>`<option>${e}</option>`).join(''));
   const f=$('#frm');
   keep(f.maq,mo);keep(f.oper,'<option value="">— Sin asignar —</option>'+oo);
